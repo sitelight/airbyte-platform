@@ -70,6 +70,7 @@ import io.airbyte.workers.temporal.scheduling.testsyncworkflow.EmptySyncWorkflow
 import io.airbyte.workers.temporal.scheduling.testsyncworkflow.ReplicateFailureSyncWorkflow
 import io.airbyte.workers.temporal.scheduling.testsyncworkflow.SleepingSyncWorkflow
 import io.airbyte.workers.temporal.scheduling.testsyncworkflow.SourceAndDestinationFailureSyncWorkflow
+import io.airbyte.workers.temporal.scheduling.testsyncworkflow.SwallowedFailureSyncWorkflow
 import io.airbyte.workers.temporal.scheduling.testsyncworkflow.SyncWorkflowFailingOutputWorkflow
 import io.airbyte.workers.temporal.workflows.JobPostProcessingWorkflowStub
 import io.airbyte.workers.temporal.workflows.ValidateJobPostProcessingWorkflowStartedActivity
@@ -1287,6 +1288,29 @@ internal class ConnectionManagerWorkflowTest {
 
     @Test
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    @DisplayName("Test that a sync reporting failures without a FAILED status is treated as a failure")
+    fun testSwallowedReplicationFailureReportedAsFailure() {
+      val input = testInputBuilder()
+      input.connectionId = UUID.randomUUID()
+
+      setupFailureCase(SwallowedFailureSyncWorkflow::class.java, input)
+
+      // The child sync reported failures but never set summary.status = FAILED (e.g. a workload that
+      // died before writing a terminal status). The workflow must still record the failure and mark
+      // the job failed rather than silently reporting success. See apache/airbyte#72448.
+      verify(atLeast = 1) {
+        mJobCreationAndStatusUpdateActivity.attemptFailureWithAttemptNumber(any())
+      }
+      verify(atLeast = 1) {
+        mJobCreationAndStatusUpdateActivity.jobFailure(any())
+      }
+      verify(exactly = 0) {
+        mJobCreationAndStatusUpdateActivity.jobSuccessWithAttemptNumber(any())
+      }
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
     @DisplayName("Test that Source CHECK failures are recorded")
     fun testSourceCheckFailuresRecorded() {
       returnTrueForLastJobOrAttemptFailure()
@@ -2405,6 +2429,7 @@ internal class ConnectionManagerWorkflowTest {
         Arguments.of(SourceAndDestinationFailureSyncWorkflow::class.java),
         Arguments.of(ReplicateFailureSyncWorkflow::class.java),
         Arguments.of(SyncWorkflowFailingOutputWorkflow::class.java),
+        Arguments.of(SwallowedFailureSyncWorkflow::class.java),
       )
 
     @JvmStatic

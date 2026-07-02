@@ -1359,11 +1359,17 @@ open class ConnectionManagerWorkflowImpl : ConnectionManagerWorkflow {
    */
   private fun getFailStatus(standardSyncOutput: StandardSyncOutput): Boolean {
     val standardSyncSummary = standardSyncOutput.standardSyncSummary
+    val status = standardSyncSummary?.status
+    val hasFailures = !standardSyncOutput.failures.isNullOrEmpty()
 
-    if (standardSyncSummary != null && standardSyncSummary.status == StandardSyncSummary.ReplicationStatus.FAILED) {
-      workflowInternalState.failures.addAll(standardSyncOutput.failures)
-      val recordsCommitted =
-        if (standardSyncSummary.totalStats != null) standardSyncSummary.totalStats.recordsCommitted else null
+    // A populated failures list is authoritative even when the summary status was never set to
+    // FAILED (e.g. a workload that died before writing a terminal status). Exclude the CANCELLED
+    // case so cancellations still route through getCancelledStatus. See apache/airbyte#72448.
+    if (status == StandardSyncSummary.ReplicationStatus.FAILED ||
+      (hasFailures && status != StandardSyncSummary.ReplicationStatus.CANCELLED)
+    ) {
+      standardSyncOutput.failures?.let { workflowInternalState.failures.addAll(it) }
+      val recordsCommitted = standardSyncSummary?.totalStats?.recordsCommitted
       workflowInternalState.partialSuccess = recordsCommitted != null && recordsCommitted > 0
       return true
     }
